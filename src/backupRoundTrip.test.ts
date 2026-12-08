@@ -1,13 +1,24 @@
 // Backup → restore fidelity (data tools audit): for a seeded spread of well-formed accounts, a
 // downloaded backup parses back to exactly what was backed up, store by store, and a Replace
 // restore yields that same state. A field a store keeps but parseBackup drops fails here.
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { applyBackup, buildBackup, parseBackup, type AccountState } from './backup';
 import type { Job, Status } from './types';
 import type { Snippet } from './copyDeckStore';
 import type { Document } from './documents';
 
 const NOW = new Date('2026-10-27T12:00:00.000Z');
+
+// The trash store is clock-dependent by design (#307): sanitizeTrash drops entries removed
+// more than 30 days before the real now. The seeded entry was removed 2026-10-26, so with the
+// real clock this file passed until 2026-11-25 and failed after — pin Date to the fixture's
+// era, as trash.test.ts did for the same failure (#772). Only Date is faked, not timers.
+beforeAll(() => {
+  vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 /** mulberry32: small, seeded, reproducible. */
 function rng(seed: number) {
