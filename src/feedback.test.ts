@@ -150,6 +150,111 @@ describe('collapseRow', () => {
   });
 });
 
+// The collapse never shrinks the row's layout box, so without a glide the rows below jump the
+// row's full height in one frame when it goes (motion pass M3, #797). jsdom has no layout, so
+// each row's top comes from a table the test moves as rows come and go.
+describe('collapseRow glides the rows below into place (M3, #797)', () => {
+  const tops = new Map<Element, number>();
+  let raf: FrameRequestCallback | null = null;
+
+  const list = (wrapped: boolean) => {
+    document.body.innerHTML =
+      '<ul>' +
+      [1, 2, 3]
+        .map(
+          (i) =>
+            `<li>${wrapped ? '<article>' : ''}<button>Remove ${i}</button>${wrapped ? '</article>' : ''}</li>`,
+        )
+        .join('') +
+      '</ul>';
+    const items = [...document.querySelectorAll('li')];
+    items.forEach((li, i) => tops.set(li, i * 100));
+    return items;
+  };
+
+  const setup = () => {
+    vi.useFakeTimers();
+    reduce(false);
+    document.documentElement.style.setProperty('--hds-motion-productive-duration', '.15s');
+    spatial();
+    tops.clear();
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      return { top: tops.get(this) ?? 0 } as DOMRect;
+    });
+    raf = null;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      raf = cb;
+      return 0;
+    });
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('puts the rows below back where they sat, then releases them on the spatial token', () => {
+    setup();
+    const items = list(false);
+    const done = vi.fn(() => {
+      items[0].remove();
+      tops.set(items[1], 0);
+      tops.set(items[2], 100);
+    });
+    collapseRow(items[0].querySelector('button'), done);
+    vi.advanceTimersByTime(180); // the collapse's productive length and a fifth
+    expect(done).toHaveBeenCalledOnce();
+    expect(raf).not.toBeNull();
+    raf!(0);
+    for (const li of [items[1], items[2]]) {
+      expect(li.style.transition).toContain('var(--hds-motion-spatial-duration)');
+      expect(li.style.transition).toContain('var(--hds-motion-productive-easing)');
+      expect(li.style.transform).toBe('');
+    }
+    vi.advanceTimersByTime(400); // one spatial length: the inline transition is cleared
+    for (const li of [items[1], items[2]]) expect(li.style.transition).toBe('');
+  });
+
+  it('climbs a wrapper that holds only the row (a Review card in its <li>)', () => {
+    setup();
+    const items = list(true);
+    const done = vi.fn(() => {
+      items[0].remove();
+      tops.set(items[1], 0);
+      tops.set(items[2], 100);
+    });
+    collapseRow(items[0].querySelector('button'), done);
+    vi.advanceTimersByTime(180);
+    raf!(0);
+    expect(items[1].style.transition).toContain('var(--hds-motion-spatial-duration)');
+    expect(items[2].style.transition).toContain('var(--hds-motion-spatial-duration)');
+  });
+
+  it('leaves the rows below still when the removal moves nothing', () => {
+    setup();
+    const items = list(false);
+    collapseRow(items[0].querySelector('button'), vi.fn());
+    vi.advanceTimersByTime(180);
+    raf!(0);
+    for (const li of [items[1], items[2]]) {
+      expect(li.style.transition).toBe('');
+      expect(li.style.transform).toBe('');
+    }
+  });
+
+  it('the last row has nothing below it to glide', () => {
+    setup();
+    const items = list(false);
+    const done = vi.fn(() => items[2].remove());
+    collapseRow(items[2].querySelector('button'), done);
+    vi.advanceTimersByTime(180);
+    expect(done).toHaveBeenCalledOnce();
+    expect(raf).toBeNull();
+  });
+});
+
 // The desktop Pipeline is an HDS Table: a div grid whose rows are `role="row"` with
 // `display: contents`, so a row has no box of its own and its cells are what can move.
 describe('a table row with no box (HDS Table)', () => {

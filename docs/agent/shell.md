@@ -268,7 +268,11 @@ The two screens, the app bar, the Account menu, routes, return paths, focus, scr
   with `useHighlight`, `starClass`) drives `[data-motion=flash|collapse]` and `.rjb-pop` in `base.css` (HDS motion
   tokens only; reduced motion keeps the state and toast, drops the movement; so does the Account menu's **Pause animations**: `motionPref.ts` sets `data-rjb-motion="paused"` on `<html>` (`theme-init.js` at boot), `motionOk()` reads the choice, and `motionTokens.test.ts` fails on a raw length or curve in CSS or a keyframe animation with no off rule for both). **Overlays enter with motion (2026-11-18):** an HDS Dialog and Menu rise and fade in (`rjb-overlay-in`, productive length, opacity and transform only); below sm the menu sheet and a bottom-sheet dialog slide up (`rjb-sheet-in`, `rjb-dialog-sheet-in`); no exit motion until HDS keeps a closed Dialog mounted (gap registry); `e2e/overlay-motion.spec.ts`. A wait in script is a token length (`feedback.ts` `motionMs`, read from the page's `--hds-motion-*` variables), and only the brand files start an animation in script (`motionTokens.test.ts`). Pause also repeats HDS's reduced-motion CSS rules; what HDS animates in script still runs while paused (gap registry). Flash and collapse are an attribute,
   not a class (React rewrites a className it owns, e.g. a starred table row moving to the top), and on an HDS Table
-  row (`display: contents`, no box) they mark its cells. Row status / Retire / Mark applied
+  row (`display: contents`, no box) they mark its cells. A collapse never shrinks the row's layout box, so when the
+  row goes, the rows below glide up into the gap instead of jumping its full height in one frame (FLIP in
+  `collapseRow`: the following rows are put back where they sat by a transform, then released over one spatial
+  length on the productive curve; transform only, on HDS tokens, and nothing glides under reduced motion or Pause).
+  Row status / Retire / Mark applied
   raise a notice with Undo; **Remove is soft everywhere**: every Remove (a Pipeline job, a job's to-do or interview,
   a final copy, a company note, a Base document (Documents' row and editor Delete, #329, `documentRemove.ts`)) collapses the row first, then a notice
   (`saveNotice.notifyRemoved`) offers Undo that puts it back in its place (`restoreTodo` / `restoreEvent` /
