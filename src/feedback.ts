@@ -79,13 +79,80 @@ export function flash(el: Element | null) {
 /** Flash the row an action sits in. */
 export const flashRow = (from: Element | null) => flash(rowOf(from));
 
+/** Each gliding element's clear-up, parallel to the flash timers above. */
+const glideTimers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
+
+/** The boxes below a removed row, each with the top it sits at before the row goes (FLIP's
+ *  First, motion pass M3, #797). The movers are the row's following siblings — or, where the
+ *  row sits alone in a wrapper (a Review card is an <article> inside an <li>), the wrapper's
+ *  following siblings, since those are the boxes that actually move. A wrapper holding
+ *  anything else stops the climb: nothing glides rather than the wrong thing. */
+function glideFirst(row: Element): { box: HTMLElement; top: number }[] {
+  let el: Element = row;
+  for (;;) {
+    const after: Element[] = [];
+    for (let s = el.nextElementSibling; s; s = s.nextElementSibling) after.push(s);
+    if (after.length)
+      return after.flatMap((t) =>
+        boxesOf(t).map((box) => ({
+          box: box as HTMLElement,
+          top: box.getBoundingClientRect().top,
+        })),
+      );
+    const parent = el.parentElement;
+    if (!parent || parent.children.length !== 1) return [];
+    el = parent;
+  }
+}
+
+/** Glide the boxes below a removal into place (FLIP's Last, Invert, Play): each is put back
+ *  where it sat before the removal by a transform, then released over one spatial length on
+ *  the productive curve, so the rows below slide up instead of jumping in one frame when the
+ *  removed row leaves the layout. Transform only, on HDS tokens, like every motion here. */
+function glideBack(first: { box: HTMLElement; top: number }[]) {
+  if (!first.length) return;
+  const play = () => {
+    for (const { box, top } of first) {
+      if (!box.isConnected) continue;
+      const dy = top - box.getBoundingClientRect().top;
+      if (!dy) continue;
+      box.style.transition = 'none';
+      box.style.transform = `translateY(${dy}px)`;
+      void box.offsetWidth; // land the inverted place, so the release reads as a glide
+      box.style.transition =
+        'transform var(--hds-motion-spatial-duration) var(--hds-motion-productive-easing)';
+      box.style.transform = '';
+      clearTimeout(glideTimers.get(box));
+      const hold = motionMs('spatial');
+      if (!hold) {
+        box.style.transition = '';
+        continue;
+      }
+      glideTimers.set(
+        box,
+        setTimeout(() => {
+          box.style.transition = '';
+        }, hold),
+      );
+    }
+  };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(play);
+  else play();
+}
+
 /** Collapse the row an action sits in, then run it (Remove). Under reduced motion, or with no row,
- *  it runs at once. */
+ *  it runs at once. The collapse only fades and scales the row — it never shrinks its layout
+ *  box — so when the row goes, the rows below glide up into the gap (glideFirst / glideBack)
+ *  instead of jumping the row's full height in one frame. */
 export function collapseRow(from: Element | null, then: () => void) {
   const row = rowOf(from);
   if (!row || !motionOk()) return then();
   for (const box of boxesOf(row)) box.setAttribute(MOTION, 'collapse');
-  setTimeout(then, collapseMs());
+  setTimeout(() => {
+    const first = glideFirst(row);
+    then();
+    glideBack(first);
+  }, collapseMs());
 }
 
 // A new item (a duplicate, a pinned document that moved): the action names it here, and the item
